@@ -4,8 +4,17 @@ import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from astropy import units as u
 from matplotlib.ticker import ScalarFormatter, LogLocator, LogFormatterMathtext
+from tdpy.statistics import finite_pair_mask
 from tdpy.verbosity import print
+
+if __package__:
+    from .classifier_metrics import classification_metrics_over_thresholds, histogram2d_detected, planet_star_radius_ratio, positive_classification_counts, precision_recall_f1, quantile_bin_edges, safe_div
+else:
+    from classifier_metrics import classification_metrics_over_thresholds, histogram2d_detected, planet_star_radius_ratio, positive_classification_counts, precision_recall_f1, quantile_bin_edges, safe_div
+
+from miletos.simulation import projected_separation_in_radius_units
 
 # -------- global formatters / locators --------
 fmt_plain = ScalarFormatter(useOffset=False)
@@ -14,22 +23,18 @@ logloc = LogLocator(base=10.0)
 logfmt = LogFormatterMathtext(base=10.0)
 
 # -------- helpers --------
-def safe_div(a, b, fill=0.0):
-    return (a / b) if b > 0 else fill
+def _earth_radius_m():
+    from miletos.simulation import earth_radius_m
+    return earth_radius_m()
+
 
 def f1_optimal_threshold(snr_pos, snr_neg, n=200, lo=1.0, hi=100.0):
     thresholds = np.logspace(np.log10(lo), np.log10(hi), n)
     y_true = np.concatenate([np.ones_like(snr_pos, int), np.zeros_like(snr_neg, int)])
     snr_all = np.concatenate([snr_pos, snr_neg])
     best_f1, best_thr = -1.0, thresholds[0]
-    for thr in thresholds:
-        y_pred = (snr_all >= thr).astype(int)
-        tp = np.sum((y_true==1)&(y_pred==1))
-        fp = np.sum((y_true==0)&(y_pred==1))
-        fn = np.sum((y_true==1)&(y_pred==0))
-        prec = safe_div(tp, tp+fp)
-        rec  = safe_div(tp, tp+fn)
-        f1   = safe_div(2*prec*rec, prec+rec)
+    _, _, f1_values = classification_metrics_over_thresholds(y_true, snr_all, thresholds)
+    for thr, f1 in zip(thresholds, f1_values):
         if f1 > best_f1:
             best_f1, best_thr = f1, thr
     return float(best_thr), float(best_f1)
@@ -49,20 +54,14 @@ def make_bins(data, kind="log", nbins=24):
         if xmax <= xmin: xmax = xmin + 1e-9
         return np.linspace(xmin, xmax, nbins+1)
     elif kind == "quantile":
-        qs = np.linspace(0, 1, nbins+1)
-        edges = np.unique(np.quantile(x, qs))
-        if edges.size < max(5, nbins//3):
-            xmin, xmax = np.nanmin(x), np.nanmax(x)
-            edges = np.linspace(xmin, xmax, nbins+1)
-        return edges
+        return quantile_bin_edges(x, nbins, minimum_unique_edges=max(5, nbins//3))
     else:
         raise ValueError("Unknown bin kind")
 
 def metric_in_bins(x_pos, y_pos, det_pos, x_neg, y_neg, det_neg,
                    xb, yb, metric="precision",
                    min_total=5, min_pred=5):
-    H_pos_all, _, _ = np.histogram2d(x_pos, y_pos, bins=[xb, yb])
-    H_pos_det, _, _ = np.histogram2d(x_pos[det_pos], y_pos[det_pos], bins=[xb, yb])
+    H_pos_all, H_pos_det = histogram2d_detected(x_pos, y_pos, det_pos, xb, yb)
     H_neg_pred, _, _ = np.histogram2d(x_neg[det_neg], y_neg[det_neg], bins=[xb, yb])
 
     TP = H_pos_det
@@ -113,17 +112,15 @@ def main():
         if c not in neg_df.columns: raise ValueError(f"{c} missing in {args.neg}")
 
     # ---- Parameters (units)
-    R_E = 6.371e6
-    AU  = 1.495978707e11
+    R_E = _earth_radius_m()  # [m]
+    AU  = u.au.to(u.m)  # [m]
 
     # radii in meters for ratio
-    rp_m_pos = pos_df["r_p"].astype(float) * R_E
-    rp_m_neg = neg_df["r_p"].astype(float) * R_E
     rs_m_pos = pos_df["r_s"].astype(float)
     rs_m_neg = neg_df["r_s"].astype(float)
 
-    Rp_Rs_pos = pd.to_numeric(rp_m_pos / rs_m_pos, errors="coerce").to_numpy()
-    Rp_Rs_neg = pd.to_numeric(rp_m_neg / rs_m_neg, errors="coerce").to_numpy()
+    Rp_Rs_pos = pd.to_numeric(planet_star_radius_ratio(pos_df["r_p"].astype(float), rs_m_pos, planet_radius_scale=R_E), errors="coerce").to_numpy()
+    Rp_Rs_neg = pd.to_numeric(planet_star_radius_ratio(neg_df["r_p"].astype(float), rs_m_neg, planet_radius_scale=R_E), errors="coerce").to_numpy()
 
     # period (days), linear
     P_pos = pd.to_numeric(pos_df["P_days"], errors="coerce").to_numpy()
@@ -137,8 +134,8 @@ def main():
     # impact parameter using meters (do NOT convert a here)
     i_rad_pos = np.deg2rad(pos_df["inc"].astype(float))
     i_rad_neg = np.deg2rad(neg_df["inc"].astype(float))
-    b_pos = (pos_df["a"].astype(float) * np.cos(i_rad_pos)) / rs_m_pos
-    b_neg = (neg_df["a"].astype(float) * np.cos(i_rad_neg)) / rs_m_neg
+    b_pos = projected_separation_in_radius_units(pos_df["a"].astype(float), np.cos(i_rad_pos), rs_m_pos)
+    b_neg = projected_separation_in_radius_units(neg_df["a"].astype(float), np.cos(i_rad_neg), rs_m_neg)
 
     # pre-log b for better readability
     eps = 1e-12
@@ -219,8 +216,8 @@ def main():
                     xb, yb = bin_edges[j], bin_edges[i]
 
                     # finite masks
-                    mpos = np.isfinite(x_pos) & np.isfinite(y_pos)
-                    mneg = np.isfinite(x_neg) & np.isfinite(y_neg)
+                    mpos = finite_pair_mask(x_pos, y_pos)
+                    mneg = finite_pair_mask(x_neg, y_neg)
 
                     Z = metric_in_bins(x_pos[mpos], y_pos[mpos], det_pos[mpos],
                                        x_neg[mneg], y_neg[mneg], det_neg[mneg],

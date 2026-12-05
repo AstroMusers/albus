@@ -13,9 +13,10 @@ from BLStests import test_period, test_duration, test_depth, test_v_shape, test_
 from injections import calc_a
 # from main_testing import fit_fold_and_test
 from readfits import get_tic_match, has_tess_lightcurve
+from catalog_values import coordinate_key
 from astroquery.mast import Observations
 import cartopy.crs as ccrs
 
 ra = 351.547491
 dec = -27.246801
-key = f"{ra:.6f},{dec:.6f}"
+key = coordinate_key(ra, dec)

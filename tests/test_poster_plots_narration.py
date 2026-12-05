@@ -9,7 +9,8 @@ from tdpy.verbosity import print
 
 
 @pytest.mark.parametrize("verbosity", ["0", "1"])
-def test_poster_plots_narrates_inputs_and_all_figures(tmp_path, capsys, verbosity):
+@pytest.mark.parametrize("as_package", [False, True])
+def test_poster_plots_narrates_inputs_and_all_figures(tmp_path, capsys, verbosity, as_package):
     data_directory = tmp_path / "data_outputs"
     output_directory = data_directory / "run6poster"
     output_directory.mkdir(parents=True)
@@ -38,7 +39,7 @@ def test_poster_plots_narrates_inputs_and_all_figures(tmp_path, capsys, verbosit
 
     repository_path = Path(__file__).resolve().parents[1]
     environment = os.environ.copy()
-    python_paths = [str(repository_path / "datavis_scripts")]
+    python_paths = [str(repository_path if as_package else repository_path / "datavis_scripts")]
     if environment.get("PYTHONPATH"):
         python_paths.append(environment["PYTHONPATH"])
     environment.update(
@@ -49,7 +50,7 @@ def test_poster_plots_narrates_inputs_and_all_figures(tmp_path, capsys, verbosit
         }
     )
     result = subprocess.run(
-        [sys.executable, "-c", "import poster_plots"],
+        [sys.executable, "-c", "import datavis_scripts.poster_plots" if as_package else "import poster_plots"],
         cwd=tmp_path,
         env=environment,
         capture_output=True,

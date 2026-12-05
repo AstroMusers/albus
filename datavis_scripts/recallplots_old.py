@@ -28,25 +28,16 @@ from tdpy.verbosity import print
 
 if __package__:
     from .recallplots import (
-        basic_line_plot, binned_metrics_2d_uniform, binned_metrics_uniform,
+        _save_figure, basic_line_plot, binned_metrics_2d_uniform, binned_metrics_uniform,
         calibration_curve_plot, confusion_counts, confusion_matrix_plot,
-        f1_score, pr_from_conf, uniform_edges,
+        ensure_out, f1_score, planet_star_radius_ratio, pr_from_conf, rounded_earth_radius_m, uniform_edges,
     )
 else:
     from recallplots import (
-        basic_line_plot, binned_metrics_2d_uniform, binned_metrics_uniform,
+        _save_figure, basic_line_plot, binned_metrics_2d_uniform, binned_metrics_uniform,
         calibration_curve_plot, confusion_counts, confusion_matrix_plot,
-        f1_score, pr_from_conf, uniform_edges,
+        ensure_out, f1_score, planet_star_radius_ratio, pr_from_conf, rounded_earth_radius_m, uniform_edges,
     )
-
-def ensure_out(out_dir: str):
-    os.makedirs(out_dir, exist_ok=True)
-
-
-def _save_figure(figure, out_path):
-    print(f'Writing to {out_path}...')
-    figure.savefig(out_path, dpi=200, facecolor=figure.get_facecolor())
-
 
 def basic_heatmap(Z, x_edges, y_edges, xlabel, ylabel, title, out_path,
                   x_log=False, y_log=False, vmin=0.0, vmax=1.0, typeplotback=None):
@@ -168,7 +159,7 @@ def main():
     # Parameters
     r_p = pd.to_numeric(df['r_p'], errors='coerce').to_numpy()
     r_s = pd.to_numeric(df['r_s'], errors='coerce').to_numpy()
-    radius_ratio = r_p * 6_400_000.0 / r_s
+    radius_ratio = planet_star_radius_ratio(r_p, r_s, planet_radius_scale=float(rounded_earth_radius_m()))
     period = pd.to_numeric(df['period'], errors='coerce').to_numpy()
     inclination = pd.to_numeric(df['inc'], errors='coerce').to_numpy()
     a_vals = pd.to_numeric(df['a'], errors='coerce').to_numpy()

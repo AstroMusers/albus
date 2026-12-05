@@ -27,8 +27,21 @@ import pandas as pd
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
+from tdpy.numerics import arithmetic_midpoint
 from tdpy.plotting import apply_plot_theme, configure_plot_style
+from tdpy.statistics import finite_pair_mask, finite_values_mask
 from tdpy.verbosity import print
+
+if __package__:
+    from .classifier_metrics import confusion_counts_numpy as _confusion_counts_numpy
+    from .classifier_metrics import planet_star_radius_ratio
+    from .classifier_metrics import rounded_earth_radius_m
+    from .classifier_metrics import precision_recall as _precision_recall
+else:
+    from classifier_metrics import confusion_counts_numpy as _confusion_counts_numpy
+    from classifier_metrics import planet_star_radius_ratio
+    from classifier_metrics import rounded_earth_radius_m
+    from classifier_metrics import precision_recall as _precision_recall
 
 # mpl.rcParams['axes.formatter.useoffset'] = False
 
@@ -43,11 +56,7 @@ def _save_figure(figure, out_path):
 
 
 def confusion_counts(y_true: np.ndarray, y_pred: np.ndarray) -> Tuple[int,int,int,int]:
-    tp = int(np.sum((y_true == 1) & (y_pred == 1)))
-    tn = int(np.sum((y_true == 0) & (y_pred == 0)))
-    fp = int(np.sum((y_true == 0) & (y_pred == 1)))
-    fn = int(np.sum((y_true == 1) & (y_pred == 0)))
-    return tp, tn, fp, fn
+    return tuple(int(value) for value in _confusion_counts_numpy(y_true, y_pred))
 
 def f1_score(precision: float, recall: float) -> float:
     if precision + recall == 0:
@@ -55,8 +64,7 @@ def f1_score(precision: float, recall: float) -> float:
     return 2 * precision * recall / (precision + recall)
 
 def pr_from_conf(tp: int, fp: int, fn: int) -> Tuple[float,float,float]:
-    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-    recall    = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    precision, recall = _precision_recall(tp, fp, fn)
     f1        = f1_score(precision, recall)
     return precision, recall, f1
 
@@ -115,7 +123,7 @@ def calibration_curve_plot(y_true, y_score, n_bins, out_path, *, score_is_probab
     """Plot positive fractions against raw SNR or explicitly supplied probabilities."""
     if n_bins < 1:
         raise ValueError('n_bins must be positive')
-    mask = np.isfinite(y_true) & np.isfinite(y_score)
+    mask = finite_pair_mask(y_true, y_score)
     y_true = y_true[mask]
     y_score = y_score[mask]
     if score_is_probability and np.any((y_score < 0) | (y_score > 1)):
@@ -160,7 +168,7 @@ def uniform_edges(arr: np.ndarray, bins: int, log_scale: bool) -> np.ndarray:
 
 def binned_metrics_uniform(y_true: np.ndarray, y_pred: np.ndarray, by: np.ndarray,
                            bins: int, log_scale: bool) -> pd.DataFrame:
-    mask = np.isfinite(by) & np.isfinite(y_true) & np.isfinite(y_pred)
+    mask = finite_values_mask(by, y_true, y_pred)
     y_true = y_true[mask]
     y_pred = y_pred[mask]
     s = by[mask].astype(float)
@@ -172,7 +180,10 @@ def binned_metrics_uniform(y_true: np.ndarray, y_pred: np.ndarray, by: np.ndarra
     rows = []
     for k in range(len(edges)-1):
         sel = (idx == k)
-        center = 10**((np.log10(edges[k]) + np.log10(edges[k+1]))/2.0) if log_scale and edges[k]>0 and edges[k+1]>0 else (edges[k] + edges[k+1]) / 2.0
+        if log_scale and edges[k] > 0 and edges[k+1] > 0:
+            center = 10**arithmetic_midpoint(np.log10(edges[k]), np.log10(edges[k+1]), divide=True)
+        else:
+            center = arithmetic_midpoint(edges[k], edges[k+1], divide=True)
         if not np.any(sel):
             rows.append({
                 'bin': f'[{edges[k]:.6g}, {edges[k+1]:.6g})',
@@ -198,7 +209,7 @@ def binned_metrics_uniform(y_true: np.ndarray, y_pred: np.ndarray, by: np.ndarra
 def binned_metrics_2d_uniform(y_true: np.ndarray, y_pred: np.ndarray,
                               x: np.ndarray, y: np.ndarray, bins: int,
                               x_log: bool, y_log: bool) -> Dict[str, np.ndarray]:
-    mask = np.isfinite(x) & np.isfinite(y) & np.isfinite(y_true) & np.isfinite(y_pred)
+    mask = finite_pair_mask(x, y) & finite_pair_mask(y_true, y_pred)
     x, y, y_true, y_pred = x[mask].astype(float), y[mask].astype(float), y_true[mask], y_pred[mask]
 
     x_edges = uniform_edges(x, bins, log_scale=x_log)
@@ -249,7 +260,7 @@ def binned_stat_2d_uniform(x: np.ndarray, y: np.ndarray, z: np.ndarray, bins: in
     stat ∈ {'median','mean','min','max','count'}.
     Returns: {'Z': array(H,W), 'x_edges':..., 'y_edges':..., 'N':counts(H,W)}
     """
-    mask = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
+    mask = finite_values_mask(x, y, z)
     x, y, z = x[mask].astype(float), y[mask].astype(float), z[mask].astype(float)
 
     x_edges = uniform_edges(x, bins, log_scale=x_log)
@@ -411,7 +422,7 @@ def main():
     # Parameters
     r_p = pd.to_numeric(df['r_p'], errors='coerce').to_numpy()
     r_s = pd.to_numeric(df['r_s'], errors='coerce').to_numpy()
-    radius_ratio = r_p * 6_400_000.0 / r_s
+    radius_ratio = planet_star_radius_ratio(r_p, r_s, planet_radius_scale=float(rounded_earth_radius_m()))
     period = pd.to_numeric(df['period'], errors='coerce').to_numpy()
     cos_inclination = np.cos(pd.to_numeric(df['inc'], errors='coerce').to_numpy())
     a_vals = pd.to_numeric(df['a'], errors='coerce').to_numpy()

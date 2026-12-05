@@ -5,10 +5,15 @@ from pathlib import Path
 import stat
 import tempfile
 import time
-from catalog_values import finite_or_none
+from catalog_values import coordinate_key, finite_or_none
 
 _DEFAULT = object()
 _CATALOG_COLUMNS = ('ra_deg', 'dec_deg', 'tic_id', 'Tmag')
+
+
+def strip_keys(d):
+    """Return a copy with whitespace removed from string keys."""
+    return {(key.strip() if isinstance(key, str) else key): value for key, value in d.items()}
 
 
 def is_completed_record(record):
@@ -25,11 +30,11 @@ def read_catalog_csv_keys(filename):
     print(f'Reading from {path}...')
     with path.open(newline='', encoding='utf-8') as stream:
         for raw in csv.DictReader(stream):
-            row = {(name.strip() if isinstance(name, str) else name): value for name, value in raw.items()}
+            row = strip_keys(raw)
             ra = finite_or_none(row.get('ra_deg'))
             dec = finite_or_none(row.get('dec_deg'))
             if ra is not None and dec is not None:
-                coordinates.add(f'{ra:.6f},{dec:.6f}')
+                coordinates.add(coordinate_key(ra, dec))
             target = row.get('tic_id')
             if target is not None:
                 target = str(target).strip()
@@ -40,7 +45,7 @@ def read_catalog_csv_keys(filename):
 
 def append_catalog_row(filename, ra, dec, tic_id, magnitude, seen_coordinates):
     """Append one coordinate-deduplicated row, recording success only after writing."""
-    key = f'{float(ra):.6f},{float(dec):.6f}'
+    key = coordinate_key(ra, dec)
     if key in seen_coordinates:
         return False
     path = Path(filename)
@@ -99,3 +104,8 @@ def save_progress_json(filename, progress):
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def save_progress_record(path, obj):
+    """Write progress through the legacy path-and-object interface."""
+    return save_progress_json(path, obj)

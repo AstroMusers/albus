@@ -8,7 +8,7 @@ from tdpy.verbosity import print, tqdm
 import csv, os, json, time
 from math import isfinite
 from catalog_values import finite_or_none, CatalogQueryError
-from progress_io import load_progress_json, save_progress_json, read_catalog_csv_keys, append_catalog_row, is_completed_record
+from progress_io import load_progress_json, save_progress_json, read_catalog_csv_keys, append_catalog_row, is_completed_record, coordinate_key
 
 # --- Parameters ---
 INPUT_FITS = 'gaiaedr3_wd_main.fits'
@@ -94,7 +94,7 @@ if __name__ == "__main__":
     for cand in tqdm(pre_cut, desc="Classifying (TIC + TESS)"):
         ra = float(cand['ra'])
         dec = float(cand['dec'])
-        key = f"{ra:.6f},{dec:.6f}"
+        key = coordinate_key(ra, dec)
 
         # Skip if processed
         if is_completed_record(progress_log.get(key)):
@@ -165,7 +165,7 @@ if __name__ == "__main__":
         for cand in pre_cut:
             ra = float(cand['ra'])
             dec = float(cand['dec'])
-            key = f"{ra:.6f},{dec:.6f}"
+            key = coordinate_key(ra, dec)
             entry = progress_log.get(key)
             if is_completed_record(entry) and entry.get('category') == category:
                 selected.append(cand)

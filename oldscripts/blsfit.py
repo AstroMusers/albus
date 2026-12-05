@@ -7,6 +7,8 @@ from tqdm import tqdm
 import astropy
 import os
 from scipy.signal import medfilt
+from miletos.box_least_squares import binned_iqr_periodogram
+from tdpy.numerics import find_nearest_index, normalize_by_median
 
 df = pd.read_csv('tess_targets.csv', on_bad_lines='skip', header = 0)
 output_file = 'blsfit3.csv'
@@ -53,8 +55,8 @@ def BLSfit(tic_id):
         
         if lc_single.flux.unit != 'ppm':
             # print('normalizing!')
-            lc_single.flux = lc_single.flux/np.median(lc_single.flux)
-            lc_single.flux_err = lc_single.flux_err/np.median(lc_single.flux_err)
+            lc_single.flux = normalize_by_median(lc_single.flux)
+            lc_single.flux_err = normalize_by_median(lc_single.flux_err)
             # lc_single.plot()
             # plt.show()
         if lc_single.flux.unit == 'ppm':
@@ -104,11 +106,6 @@ def BLSfit(tic_id):
     num_bins = 64
     bins = np.logspace(np.log10(1), np.log10(10), num_bins + 1)
 
-    # Calculate the mean and standard deviation for each bin
-    bin_centers = []
-    bin_means = []
-    bin_stds = []
-
     periods = np.array(results.period.value)
     powers = np.array(results.power.value)
 
@@ -135,31 +132,7 @@ def BLSfit(tic_id):
     #     print("No second-highest power found that meets the threshold.")
 
 
-    for i in range(num_bins):
-        # Mask for the current bin
-        bin_mask = (periods >= bins[i]) & (periods < bins[i + 1])
-        
-        # Extract values within the current bin
-        bin_periods = periods[bin_mask]
-        bin_powers = powers[bin_mask]
-        
-        # Calculate the 1.5 IQR range for outlier filtering
-        q1, q3 = np.percentile(bin_powers, [25, 75])
-        iqr = q3 - q1
-        lower_bound = q1 - 1.5 * iqr
-        upper_bound = q3 + 1.5 * iqr
-        
-        # Filter out outliers
-        filtered_powers = bin_powers[(bin_powers >= lower_bound) & (bin_powers <= upper_bound)]
-        
-        # Calculate the bin center, mean, and standard deviation without outliers
-        bin_centers.append(np.median(bin_periods))  # Center of each bin
-        bin_means.append(np.median(filtered_powers))  # Mean of y-values in each bin
-        bin_stds.append(np.std(filtered_powers))  # Std deviation of y-values in each bin
-
-    bin_centers = np.array(bin_centers)
-    bin_means = np.array(bin_means)
-    bin_stds = np.array(bin_stds)
+    bin_centers, bin_means, bin_stds = binned_iqr_periodogram(periods, powers, bins, skip_empty=False)
 
     # print(len(bin_centers))
     # print(bin_means)
@@ -213,8 +186,7 @@ def BLSfit(tic_id):
 
     def find_nearest(array, value):
         array = np.asarray(array)
-        idx = (np.abs(array - value)).argmin()
-        return array[idx]
+        return array[find_nearest_index(array, value)]
 
     maxindex = np.where(bin_centers == find_nearest(bin_centers, best_period.value))[0][0]
 

@@ -7,7 +7,7 @@ from matplotlib import pyplot as plt
 from paths import get_repository_path
 from tdpy.verbosity import print, tqdm
 from preprocess import preprocess, find_light_curve as _select_light_curve
-from injections import EARTH_RADIUS_M, SOLAR_RADIUS_M, inject_transit, minimum_transit_inclination
+from injections import EARTH_RADIUS_M, SOLAR_RADIUS_M, albus_gravitational_constant, albus_planet_density, albus_roche_scale, inject_transit, minimum_transit_inclination, orbital_period_from_mass_kg
 from injection_sampling import sample_power_law
 from BLSFit import BLSfit, BLSResults, FoldedLC
 from BLStests import test_depth, test_v_shape, test_snr, test_out_of_transit_variability
@@ -31,7 +31,7 @@ except FileNotFoundError:
 next_id = (max(out_ids) + 1) if out_ids else 0
 
 # samples = 400
-G = 6.67e-11  # [m^3 kg^-1 s^-2]
+G = albus_gravitational_constant()  # [m^3 kg^-1 s^-2]
 
 def find_light_curve():
     return _select_light_curve(df, rng=random, preprocess_func=preprocess, verbose=True)
@@ -99,9 +99,9 @@ while True:
     print(f"Using TIC {tic_id}: r_s={r_s/SOLAR_RADIUS_M:.3f} R_sun")
 
     r_p = float(sample_power_law(0.5, 5, 1.5))  # [R_earth]
-    rho = 1186*r_p**0.4483 if r_p < 2.5 else 2296*r_p**-1.413  # [kg m^-3]
+    rho = albus_planet_density(r_p)  # [kg m^-3]
     
-    roche = np.cbrt((3/2) * np.pi * m_s / rho)  # [m]
+    roche = albus_roche_scale(m_s, rho)  # [m]
     a_min = 0.5 * roche  # [m]
     a_max = 10.5 * roche  # [m]
 
@@ -109,7 +109,7 @@ while True:
     P_days = None  # [day]
     for _ in range(10):
         a_try = np.random.uniform(a_min, a_max)  # [m]
-        P_try = np.sqrt((4*np.pi**2 * a_try**3) / (G * m_s)) / (24*3600)  # [day]
+        P_try = orbital_period_from_mass_kg(a_try, m_s, gravitational_constant=G)  # [day]
         if P_try <= 15: # Filter max of 15 days
             a = a_try
             P_days = P_try

@@ -22,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 
 from preprocess import preprocess, find_light_curve as _select_light_curve
-from injections import EARTH_RADIUS_M, SOLAR_RADIUS_M, inject_transit, minimum_transit_inclination
+from injections import EARTH_RADIUS_M, SOLAR_RADIUS_M, albus_gravitational_constant, albus_planet_density, albus_roche_scale, inject_transit, minimum_transit_inclination, orbital_period_from_mass_kg
 from injection_sampling import sample_power_law
 from BLSFit import BLSfit, BLSResults, FoldedLC
 from BLStests import test_depth, test_v_shape, test_snr, test_out_of_transit_variability
@@ -39,7 +39,7 @@ PLOT_DIR_INJ = '../../WD_Plots/Injected'
 PLOT_DIR_NON = '../../WD_Plots/Noninjected'
 
 # physics
-G = 6.67e-11  # [m^3 kg^-1 s^-2]
+G = albus_gravitational_constant()  # [m^3 kg^-1 s^-2]
 
 def ensure_csv_with_header(path, header):
     is_new = not os.path.exists(path)
@@ -221,9 +221,9 @@ def worker(task):
 
     # 2) sample planet params
     r_p = float(sample_power_law(0.5, 5, 1.5))  # [R_earth]
-    rho = 1186*r_p**0.4483 if r_p < 2.5 else 2296*r_p**-1.413  # [kg m^-3]
+    rho = albus_planet_density(r_p)  # [kg m^-3]
 
-    roche = np.cbrt((3/2) * np.pi * m_s / rho)  # [m]
+    roche = albus_roche_scale(m_s, rho)  # [m]
     a_min = _to_float(0.5 * roche)  # [m]
     a_max = _to_float(10.5 * roche)  # [m]
 
@@ -240,7 +240,7 @@ def worker(task):
         except (OverflowError, ValueError):  # ultra-defensive
             break  # will hit the 'a is None' path below
 
-        P_try = float(np.sqrt((4*np.pi**2 * a_try**3) / (G * m_s)) / (24*3600))  # [day]
+        P_try = float(orbital_period_from_mass_kg(a_try, m_s, gravitational_constant=G))  # [day]
         if np.isfinite(P_try) and P_try <= 15:
             a, P_days = a_try, P_try
             break

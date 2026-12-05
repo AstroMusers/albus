@@ -1,14 +1,28 @@
+import argparse
+from pathlib import Path
+
 from astropy.io import fits
 from astropy.table import Table
 #import matplotlib.pyplot as plt
 from astroquery.mast import Catalogs, Tesscut
 from tqdm import tqdm
 import csv
+from paths import get_data_path
+from tdpy.verbosity import print
 
-WDlist = fits.open('/Users/aavikwadivkar/Documents/Exoplanets/Research/gaiaedr3_wd_main.fits')
-data = WDlist[1].data
 
-print(data.names)
+def main(arguments=None):
+	parser = argparse.ArgumentParser(description='Inspect the white-dwarf catalog columns.')
+	parser.add_argument('--input-fits', type=Path, default=None)
+	options = parser.parse_args(arguments)
+	input_path = options.input_fits or get_data_path() / 'gaiaedr3_wd_main.fits'
+	print(f'Reading from {input_path}...')
+	with fits.open(input_path) as catalog:
+		print(catalog[1].data.names)
+
+
+if __name__ == '__main__':
+	main()
 
 # # Load tess_targets_data.csv
 # csv_path = '/Users/aavikwadivkar/Documents/Exoplanets/Ampersand/albus/albus/tess_targets_data.csv'

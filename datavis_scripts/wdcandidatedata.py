@@ -35,7 +35,8 @@ with fits.open(fits_path) as hdul:
         category = value.get("category")
         tmag = value.get("Tmag")
         if category in ["bright_lc", "faint_lc"]:
-            value["category"] = "lc_combined"
+            category = "lc_combined"
+            value["category"] = category
         if category:
             categories.append(category)
             if category not in tmag_values:
@@ -132,13 +133,16 @@ with fits.open(fits_path) as hdul:
 
     # Scatter plot of RA and Dec labeled by category
 
-    fig, ax = plt.subplots(len(categories), 2, figsize=(10, 6))
+    num_categories = max(1, len(ra_dec_values))
+    fig, ax = plt.subplots(num_categories, 1, figsize=(10, 3 * num_categories), squeeze=False)
     for i, (category, coords) in enumerate(ra_dec_values.items()):
         ax[i, 0].scatter(coords["ra"], coords["dec"], label=category, alpha=0.6)
         ax[i, 0].set_xlabel('Right Ascension (degrees)')
-        ax[i, 1].set_ylabel('Declination (degrees)')
+        ax[i, 0].set_ylabel('Declination (degrees)')
         ax[i, 0].set_title(f'Scatter Plot of RA and Dec for category {category}')
-    plt.legend()
+        ax[i, 0].legend()
+    if not ra_dec_values:
+        ax[0, 0].text(0.5, 0.5, 'No coordinate-keyed targets', ha='center', va='center', transform=ax[0, 0].transAxes)
     plt.tight_layout()
     output_path = Path('albus/albus/graphics/scatter_plot_ra_dec_by_category.png')
     print(f'Writing to {output_path}...')
@@ -146,22 +150,18 @@ with fits.open(fits_path) as hdul:
 
     def ra_to_lon_deg(ra_array):
         ra = np.asarray(ra_array, dtype=float)
-        # If RA looks like hours (max ≤ 24), convert to degrees
-        if np.nanmax(ra) <= 24.0:
-            ra = ra * 15.0
         # Flip so RA increases to the left (astronomy convention), then wrap to [-180, 180)
         lon = (360.0 - ra) % 360.0
         lon = ((lon + 180.0) % 360.0) - 180.0
         return lon
 
-    fig, ax = plt.subplots(len(categories), 1, figsize=(10, 8), subplot_kw={'projection': ccrs.Mollweide()})
+    fig, ax = plt.subplots(num_categories, 1, figsize=(10, 4 * num_categories),
+                           subplot_kw={'projection': ccrs.Mollweide()}, squeeze=False)
+    ax = ax[:, 0]
 
     # Show the whole globe without specifying an extent CRS
     for a in ax:
         a.set_global()
-
-    # Optional: nicer gridlines (labels often only supported for PlateCarree)
-    gl = ax.gridlines(draw_labels=False, linewidth=0.5, linestyle='--', alpha=0.5)
 
     for i, (category, coords) in enumerate(ra_dec_values.items()):
         ra = np.asarray(coords["ra"])
@@ -173,6 +173,8 @@ with fits.open(fits_path) as hdul:
         ax[i].legend()
         ax[i].set_title(f"Celestial Sphere (Mollweide) - {category}")
         plt.tight_layout()
+    if not ra_dec_values:
+        ax[0].text(0.5, 0.5, 'No coordinate-keyed targets', ha='center', va='center', transform=ax[0].transAxes)
     output_path = Path('albus/albus/graphics/mollweide_ra_dec_by_category.png')
     print(f'Writing to {output_path}...')
     plt.savefig(output_path, dpi=200)

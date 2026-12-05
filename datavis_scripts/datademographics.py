@@ -2,6 +2,11 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from tdpy.verbosity import print
 
+if __package__:
+    from .classifier_metrics import planet_star_radius_ratio, rounded_earth_radius_m
+else:
+    from classifier_metrics import planet_star_radius_ratio, rounded_earth_radius_m
+
 # File path
 file_path = 'data_outputs/injected_transits_output6.csv'
 
@@ -10,7 +15,7 @@ print(f"Reading from {file_path}...")
 data = pd.read_csv(file_path)
 
 # Calculate Radius Ratio
-data['Radius Ratio'] = data['r_p'] * 6400000 / data['r_s']
+data['Radius Ratio'] = planet_star_radius_ratio(data['r_p'], data['r_s'], planet_radius_scale=rounded_earth_radius_m())
 
 # Extract the required columns
 radius_ratio = data['Radius Ratio']

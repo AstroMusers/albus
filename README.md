@@ -17,7 +17,9 @@ uncertainties, and plot options retain their conventions. Light curves now
 use Miletos's native container and BLS returns Astropy results with the fitted
 parameter attributes used by our drivers. The BLS fit retains its 2,048
 logarithmically spaced periods between 1 and 10 days and its likelihood
-objective. It does not switch to the automatic-grid, maximum-SNR search.
+objective. It does not switch to the automatic-grid, maximum-SNR search. The
+injection drivers retain their original $G=6.67\times10^{-11}$ m$^3$ kg$^{-1}$
+s$^{-2}$ when calculating periods.
 
 Install both updated checkouts together. From this repository in the shared
 workspace, use
@@ -55,12 +57,14 @@ seeded toy transit through `BLSfit()`, `BLSResults()`, and `FoldedLC()`, then
 saves the periodogram and folded curve under `examples/visuals/`. Run it with a
 Python environment that includes the updated Miletos and TDpy. The archived
 notebook also imports Lightkurve for constructing its synthetic input. With the fixed seed, the
-notebook recovers a 3.4-day injected period at 3.4002 days. This example
-demonstrates period recovery on synthetic input. It does not measure planet yield
-or survey completeness.
+notebook recovers a 3.4-day injected period at 3.4002 days. This run tests BLS
+period recovery on synthetic input. Estimating planet yield and survey
+completeness requires population-level injections across target and observing
+conditions.
 The notebook also writes a [self-contained interactive Bokeh view](examples/visuals/albus_synthetic_bls_interactive.html) of the periodogram and folded curve. Bokeh is an additional notebook dependency.
 
 Our `paths.py` module reads `ALBUS_PATH`, which defaults to this checkout. It exposes local `data/` and `visuals/` directories. Git ignores both.
+The catalog column-inspection script `updatedata.py` reads `data/gaiaedr3_wd_main.fits` by default; `--input-fits` selects a different file. Set `TDPY_VERBOSITY=1` to show the input path and column names.
 
 We draw planet radii for injections with a shared bounded power-law sampler.
 Its `size=None` default returns one value, while an integer or shape tuple returns
@@ -76,6 +80,13 @@ Our injection drivers retry target selection when preprocessing raises an except
 or returns no light curve, up to the configured attempt limit. The serial injection driver uses ten
 attempts. We retain a fixed-density stellar-radius approximation with mean
 density $10^9\,\mathrm{kg\,m^{-3}}$ and propagate only the catalog mass uncertainty.
+The target selector converts solar masses using $1.989\times10^{30}$ kg, while
+Miletos's semimajor-axis calculation retains its separate $2\times10^{30}$ kg convention.
+For injected planets, the retained density is $1186(R_p/R_\oplus)^{0.4483}$
+kg m$^{-3}$ below $2.5\,R_\oplus$ and $2296(R_p/R_\oplus)^{-1.413}$
+kg m$^{-3}$ at and above that radius. This prescription is discontinuous at
+the boundary. We retain the historical Roche scale
+$(3\pi M_\star/2\rho_p)^{1/3}$ when selecting injection orbits.
 
 Our non-injection driver makes up to five draws, sampling uniformly by position
 from all current catalog rows. Empty catalogs need no draws. Targets without a
@@ -122,6 +133,8 @@ Unbinned calls return the folded curve when `output=True`.
 Pass `typeplotback='dark'` for black backgrounds with white axes. Both classifier
 plotting scripts accept `--typeplotback dark`, including the older workflow's
 error histograms and corner plots.
+The recall and demographic plots retain a rounded Earth radius of 6,400 km
+for radius ratios. The separate metric-corner plot uses 6,371 km.
 
 We treat masked, nonfinite, and unreadable TIC magnitudes as missing values.
 Serial matching keeps its first-result policy, while parallel matching prefers

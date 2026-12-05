@@ -7,10 +7,12 @@ from matplotlib import pyplot as plt
 import numpy as np
 from pathlib import Path
 from preprocess import preprocess
-from injections import EARTH_RADIUS_M, SOLAR_RADIUS_M, inject_transit, minimum_transit_inclination
+from injections import EARTH_RADIUS_M, SOLAR_RADIUS_M, albus_gravitational_constant, albus_planet_density, albus_roche_scale, albus_stellar_density_kg_m3, inject_transit, minimum_transit_inclination, orbital_period_from_mass_kg, spherical_radius_error_from_mass, spherical_radius_from_mass_density
 from BLSFit import BLSfit, BLSResults, FoldedLC, BLSTestOutputs
 from BLStests import test_period, test_duration, test_depth, test_v_shape, test_snr, test_out_of_transit_variability, transit_depth_quantile_phase
 from tdpy.verbosity import print
+
+from tdpy.astro import rounded_astronomical_unit_m
 
 
 catalog_path = Path('data_inputs/tess_targets_data_old.csv')
@@ -35,16 +37,16 @@ while lc is None:
     except: pass
 
 m_s = float(df['MassH'][rand]*1.989*10**30)   # [kg]
-r_s = np.cbrt(m_s/(1e9*(4/3 * np.pi)))        # [m], density = 10^9 kg m^-3
-e_r_s = r_s * 1/3 * df['E_MassH'][rand]/df['MassH'][rand]  # [m]
+r_s = spherical_radius_from_mass_density(m_s, albus_stellar_density_kg_m3())  # [m], density = 10^9 kg m^-3
+e_r_s = spherical_radius_error_from_mass(r_s, mass_error=df['E_MassH'][rand], mass=df['MassH'][rand], divide_after_multiply=True)  # [m]
 
 r_p = 1                         # [R_earth]
 
-rho = 1186*r_p**0.4483 if r_p < 2.5 else 2296*r_p**-1.413  # [kg m^-3]
-roche = np.cbrt((3/2)*np.pi * m_s/(rho))  # [m]
+rho = albus_planet_density(r_p)  # [kg m^-3]
+roche = albus_roche_scale(m_s, rho)  # [m]
 a = 4*roche  # [m]
 print(f"4 Roche lobe radius: {a} m")
-period = np.sqrt((4*np.pi**2*a**3)/(6.67*10**-11*(m_s))) / (24*3600)  # [day]
+period = orbital_period_from_mass_kg(a, m_s, gravitational_constant=albus_gravitational_constant())  # [day]
 
 # period = 1+(10/res)*j                       # Range of periods from 1 to 10 days
 # a = calc_a(0.6, period)/6.957*10**8         # Semi-major axis in meters
@@ -52,7 +54,7 @@ period = np.sqrt((4*np.pi**2*a**3)/(6.67*10**-11*(m_s))) / (24*3600)  # [day]
 inc_min = minimum_transit_inclination(r_s, r_p * EARTH_RADIUS_M, a)  # [deg]
 inc = 90                                   # [deg]
 
-print(f"r_s: {r_s/SOLAR_RADIUS_M} solar radii, e_r_s: {e_r_s/SOLAR_RADIUS_M}, r_p: {r_p} r_e, a: {a/1.496e+11} au, period: {period}, inc: {inc}")
+print(f"r_s: {r_s/SOLAR_RADIUS_M} solar radii, e_r_s: {e_r_s/SOLAR_RADIUS_M}, r_p: {r_p} r_e, a: {a/rounded_astronomical_unit_m()} au, period: {period}, inc: {inc}")
 
 inj = lc
 # Inject transit

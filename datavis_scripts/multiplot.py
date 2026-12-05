@@ -6,6 +6,11 @@ import matplotlib.colors as colors
 from scipy.ndimage import gaussian_filter
 from tdpy.verbosity import print
 
+if __package__:
+    from .classifier_metrics import bin_centers_from_edges
+else:
+    from classifier_metrics import bin_centers_from_edges
+
 # --------------------- User-tweakable parameters ---------------------
 input_csv = 'data_outputs/injected_transits_output6.csv'
 n_bins_1d = 20           # number of bins for 1D binned averages
@@ -49,7 +54,7 @@ radius_ratio = radius / radius_star
 def binned_summary(x, y, n_bins=10):
     bins = np.linspace(np.nanmin(x), np.nanmax(x), n_bins+1)
     inds = np.digitize(x, bins) - 1
-    centers = 0.5*(bins[:-1] + bins[1:])
+    centers = bin_centers_from_edges(bins)
     means = np.full(n_bins, np.nan)
     counts = np.zeros(n_bins, int)
     for i in range(n_bins):
@@ -73,8 +78,8 @@ def compute_2d_grid(x, y, z, nx=20, ny=20):
             counts[yi, xi] = np.count_nonzero(mask)
             if counts[yi, xi] > 0:
                 grid[yi, xi] = np.nanmean(z[mask])
-    x_centers = 0.5*(x_edges[:-1] + x_edges[1:])
-    y_centers = 0.5*(y_edges[:-1] + y_edges[1:])
+    x_centers = bin_centers_from_edges(x_edges)
+    y_centers = bin_centers_from_edges(y_edges)
     return x_edges, y_edges, x_centers, y_centers, grid, counts
 
 # n_bins_2d_rp = 20

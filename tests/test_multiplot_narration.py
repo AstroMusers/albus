@@ -1,11 +1,40 @@
 import os
+import ast
 import subprocess
 import sys
 from pathlib import Path
 
 import pandas as pd
+import numpy as np
 import pytest
 from tdpy.verbosity import print
+
+
+def test_multiplot_binned_summaries_reuse_midpoint_kernel():
+    from unittest.mock import Mock
+    from tdpy.numerics import bin_centers_from_edges
+
+    source = Path(__file__).resolve().parents[1] / 'datavis_scripts/multiplot.py'
+    print(f'Reading from {source}...')
+    tree = ast.parse(source.read_text(), filename=str(source))
+    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+             and node.name in {'binned_summary', 'compute_2d_grid'}]
+    shared = Mock(wraps=bin_centers_from_edges)
+    namespace = {'np': np, 'bin_centers_from_edges': shared}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), namespace)
+    x = np.array([0., 0.5, 1., 1.5, 2.])
+    y = np.array([0., 0.5, 1., 1.5, 2.])
+    z = np.array([1., 2., 3., 4., 5.])
+    centers, means, counts, edges = namespace['binned_summary'](x, z, n_bins=2)
+    np.testing.assert_array_equal(centers, 0.5 * (edges[:-1] + edges[1:]))
+    np.testing.assert_array_equal(means, [1.5, 3.5])
+    np.testing.assert_array_equal(counts, [2, 2])
+    x_edges, y_edges, x_centers, y_centers, grid, counts_2d = namespace['compute_2d_grid'](x, y, z, nx=2, ny=2)
+    np.testing.assert_array_equal(x_centers, 0.5 * (x_edges[:-1] + x_edges[1:]))
+    np.testing.assert_array_equal(y_centers, 0.5 * (y_edges[:-1] + y_edges[1:]))
+    np.testing.assert_array_equal(grid, [[1.5, np.nan], [np.nan, 3.5]])
+    np.testing.assert_array_equal(counts_2d, [[2, 0], [0, 2]])
+    assert shared.call_count == 3
 
 
 @pytest.mark.parametrize("verbosity", ["0", "1"])

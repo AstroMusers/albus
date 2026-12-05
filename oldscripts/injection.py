@@ -3,6 +3,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 from scipy.interpolate import interp1d
 from miletos.simulation import semimajor_axis_from_mass_kg as calc_a
+from miletos.simulation import projected_separation_in_radius_units
+from miletos.simulation import solar_radius_m
+from tdpy.angles import unit_circle_ordinate
+from tdpy.astro import seconds_per_day
 
 def generate_lightcurve(
     radius_star,            # Radius of the star (in solar radii)
@@ -15,9 +19,6 @@ def generate_lightcurve(
     time_span,              # Total time span for observation (in days)
     time_resolution=1000    # Number of time points
 ):
-    star_radius_meters = radius_star * 6.957*10**8  # Solar radius to meters
-    planet_radius_meters = radius_planet * 6.9911*10**7  # Jupiter radius to meters
-
     # Create a time array
     time = np.linspace(0, time_span, time_resolution)
     a = calc_a(mass_star, period)
@@ -26,7 +27,7 @@ def generate_lightcurve(
     params.t0 = time_span / 2             # Mid-transit time
     params.per = period                   # Planet orbital period
     params.rp = radius_planet             # Planet radius
-    params.a = a/(6.957*10**8)            # Semi-major axis in stellar radii
+    params.a = a/solar_radius_m()          # Semi-major axis in stellar radii
     params.inc = inclination              # Inclination in degrees
     params.ecc = 0                        # Eccentricity
     params.w = 90                         # Longitude of periastron (unused for circular orbits)
@@ -40,8 +41,8 @@ def generate_lightcurve(
     # Adjust for luminosity and albedo
     flux *= luminosity_star * (1 - albedo_planet)
 
-    b = (a*np.cos(np.radians(inclination)))/radius_star
-    tduration = (period/np.pi)*np.arcsin((radius_star+radius_planet)/a + np.sqrt(1 - b**2))
+    b = projected_separation_in_radius_units(a, np.cos(np.radians(inclination)), radius_star)
+    tduration = (period/np.pi)*np.arcsin((radius_star+radius_planet)/a + unit_circle_ordinate(b))
 
     # Plot the generated light curve
     return time, flux, tduration
@@ -57,7 +58,7 @@ time, flux, tduration = generate_lightcurve(
     time_span=10                 # Observation window in days
 )
 
-tess_time = np.arange(0, time[-1], 120/(24*3600))
+tess_time = np.arange(0, time[-1], 120/seconds_per_day())
 
 tess_flux = np.interp(tess_time, time, flux)
 

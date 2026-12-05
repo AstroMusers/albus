@@ -3,6 +3,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from mpl_toolkits.mplot3d import Axes3D
 
+from tdpy.numerics import root_mean_square
+
 df1 = pd.read_csv('old_data/injected_transits_output1.csv', header=0)
 df2 = pd.read_csv('old_data/noninjected_transits_output1.csv', header=0)
 
@@ -11,7 +13,7 @@ dt = pd.read_csv('data_outputs/harmonics.csv', header=0)
 count = 0
 
 def RMSE(y_true, y_pred):
-    return np.sqrt(np.mean((y_true - y_pred) ** 2))
+    return root_mean_square(y_true - y_pred)
 
 HarmPower = np.array([])
 

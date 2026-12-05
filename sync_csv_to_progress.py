@@ -17,25 +17,15 @@ Usage (defaults match your layout):
 """
 
 import os, json, csv, argparse, time
-from catalog_values import finite_or_none
-from progress_io import load_progress_json, save_progress_json
+from catalog_values import finite_or_none, coordinate_key as make_key_ra6dec6
+from progress_io import load_progress_json, save_progress_json, strip_keys
+from progress_io import save_progress_record as safe_save_json
 
 def safe_load_json(path):
     return load_progress_json(path)
 
-def safe_save_json(path, obj):
-    return save_progress_json(path, obj)
-
 def parse_float_or_none(x):
     return finite_or_none(x)
-
-def strip_keys(d):
-    """Return a copy of row dict with header names stripped of whitespace."""
-    return {(k.strip() if isinstance(k, str) else k): v for k, v in d.items()}
-
-def make_key_ra6dec6(ra, dec):
-    """Key format: '351.608864,-61.105014' (6 dp)."""
-    return f"{float(ra):.6f},{float(dec):.6f}"
 
 def tic_index(progress):
     """Build mapping tic_id -> current JSON key(s)."""

@@ -7,6 +7,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from tdpy.verbosity import print
 
+if __package__:
+    from .classifier_metrics import confusion_counts_numpy as _confusion_counts_numpy, precision_recall_f1
+    from .classifier_metrics import safe_div_zero as safe_div
+else:
+    from classifier_metrics import confusion_counts_numpy as _confusion_counts_numpy, precision_recall_f1
+    from classifier_metrics import safe_div_zero as safe_div
+
 def load_snr(path, col):
     print(f"Reading from {path}...")
     df = pd.read_csv(path)
@@ -21,13 +28,8 @@ def _save_figure(path):
 
 
 def confusion(y_true, y_pred):
-    tp = np.sum((y_true==1)&(y_pred==1))
-    fp = np.sum((y_true==0)&(y_pred==1))
-    tn = np.sum((y_true==0)&(y_pred==0))
-    fn = np.sum((y_true==1)&(y_pred==0))
+    tp, tn, fp, fn = _confusion_counts_numpy(y_true, y_pred)
     return tp, fp, tn, fn
-
-def safe_div(a,b): return a/b if b>0 else 0.0
 
 def main():
     ap = argparse.ArgumentParser()
@@ -51,9 +53,7 @@ def main():
     for thr in thresholds:
         y_pred = (snr_all >= thr).astype(int)
         tp, fp, tn, fn = confusion(y_true, y_pred)
-        prec = safe_div(tp, tp+fp)
-        rec = safe_div(tp, tp+fn)
-        f1 = safe_div(2*prec*rec, prec+rec)
+        prec, rec, f1 = precision_recall_f1(tp, fp, fn)
         records.append({"threshold":thr,"TP":tp,"FP":fp,"TN":tn,"FN":fn,
                         "precision":prec,"recall":rec,"f1":f1})
 

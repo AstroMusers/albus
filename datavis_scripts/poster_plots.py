@@ -6,6 +6,13 @@ from itertools import combinations
 from scipy.stats import spearmanr
 from tdpy.verbosity import print
 
+if __package__:
+    from .classifier_metrics import classification_metrics_over_thresholds, histogram2d_detected, positive_classification_counts, precision_recall_f1, quantile_bin_edges
+    from .classifier_metrics import safe_div_zero as safe_div
+else:
+    from classifier_metrics import classification_metrics_over_thresholds, histogram2d_detected, positive_classification_counts, precision_recall_f1, quantile_bin_edges
+    from classifier_metrics import safe_div_zero as safe_div
+
 # ---------------------------
 # 1) Load data
 # ---------------------------
@@ -40,26 +47,7 @@ def pr_over_thresholds(df, thresholds):
     """
     y_true = df["is_injected"].values.astype(bool)
     snr = df["snr"].values
-
-    precisions, recalls, f1s = [], [], []
-    for t in thresholds:
-        y_pred = snr >= t
-        TP = np.sum(y_pred & y_true)
-        FP = np.sum(y_pred & ~y_true)
-        FN = np.sum((~y_pred) & y_true)
-
-        precision = safe_div(TP, TP + FP)
-        recall = safe_div(TP, TP + FN)
-        f1 = safe_div(2 * precision * recall, precision + recall)
-
-        precisions.append(precision)
-        recalls.append(recall)
-        f1s.append(f1)
-
-    return np.array(precisions, dtype=float), np.array(recalls, dtype=float), np.array(f1s, dtype=float)
-
-def safe_div(a, b):
-    return a / b if b > 0 else 0.0
+    return classification_metrics_over_thresholds(y_true, snr, thresholds)
 
 # Reasonable threshold grid based on your data range
 snr_min = np.nanmin(df["snr"].values)
@@ -147,22 +135,13 @@ inj_det = inj.assign(detected = inj["snr"] >= best_thr)
 
 # Choose bin edges from data quantiles to avoid empty edges
 def nice_bins(series, nbins=20):
-    # If data are concentrated, quantile bins give better occupancy
-    q = np.linspace(0, 1, nbins+1)
-    edges = np.unique(np.quantile(series.values, q))
-    # fallback to linspace if too many duplicates
-    if len(edges) < nbins/2:
-        edges = np.linspace(series.min(), series.max(), nbins+1)
-    return edges
+    return quantile_bin_edges(series.values, nbins, minimum_unique_edges=nbins/2, fallback_values=series)
 
 r_bins = nice_bins(inj_det["r_p"], nbins=18)
 p_bins = nice_bins(inj_det["P_days"], nbins=18)
 
 # Count totals and detections per bin
-H_total, _, _ = np.histogram2d(inj_det["r_p"], inj_det["P_days"], bins=[r_bins, p_bins])
-H_det,   _, _ = np.histogram2d(inj_det.loc[inj_det["detected"], "r_p"],
-                               inj_det.loc[inj_det["detected"], "P_days"],
-                               bins=[r_bins, p_bins])
+H_total, H_det = histogram2d_detected(inj_det["r_p"], inj_det["P_days"], inj_det["detected"], r_bins, p_bins)
 
 with np.errstate(invalid="ignore", divide="ignore"):
     frac = H_det / H_total

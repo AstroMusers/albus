@@ -13,6 +13,8 @@ from math import isfinite
 from collections import Counter
 from catalog_values import finite_or_none as _finite_or_none, CatalogQueryError
 from progress_io import load_progress_json, save_progress_json, read_catalog_csv_keys, append_catalog_row, is_completed_record
+from progress_io import coordinate_key as key_ra6dec6_from_vals
+from progress_io import save_progress_record as save_json
 
 # ----------------- Config -----------------
 INPUT_FITS = 'gaiaedr3_wd_main.fits'
@@ -40,9 +42,6 @@ SAVE_EVERY = 200         # save JSON after every N completions (1 = every result
 def load_json(path, default):
     return load_progress_json(path, default)
 
-def save_json(path, obj):
-    return save_progress_json(path, obj)
-
 # --------------- backoff ------------------
 def backoff_sleep(attempt):
     time.sleep(BASE_DELAY * (2 ** attempt) * (0.7 + 0.6 * random.random()))
@@ -52,9 +51,6 @@ sem_tic = Semaphore(TIC_MAX)
 sem_lc  = Semaphore(LC_MAX)
 
 # --------------- helpers ------------------
-def key_ra6dec6_from_vals(ra, dec):
-    return f"{float(ra):.6f},{float(dec):.6f}"
-
 def key_ra6dec6_from_row(row):
     return key_ra6dec6_from_vals(row['ra'], row['dec'])
 

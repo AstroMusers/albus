@@ -48,6 +48,8 @@ def test_synthetic_bls_notebook_calls_pipeline_and_keeps_paths_private():
     assert 'BLSfit(light_curve)' in code
     assert 'BLSResults(' in code
     assert 'FoldedLC(' in code
+    assert 'bin=True' in code
+    assert 'time_bin_size=injected_duration_days' in code
     assert 'repository_root / "examples" / "visuals"' in code
     assert 'from bokeh.layouts import column' in code
     assert 'albus_synthetic_bls_interactive.html' in code
@@ -122,14 +124,14 @@ def test_injected_lightcurve_plot_narrates_output_only_when_verbose(tmp_path, mo
     inject_transit('tic', light_curve, np.array([0.0, 1.0]), ID='quiet', folder=str(tmp_path))
     assert capsys.readouterr().out == ''
 
-    output_path = tmp_path / 'quiet_injectedlc.png'
+    output_path = tmp_path / 'miletos_quiet_injectedlc.png'
     with Image.open(output_path) as image:
         assert image.format == 'PNG'
         assert image.width > 0 and image.height > 0
 
     monkeypatch.setenv('TDPY_VERBOSITY', '1')
     inject_transit('tic', light_curve, np.array([0.0, 1.0]), ID='logged', folder=str(tmp_path))
-    logged_path = tmp_path / 'logged_injectedlc.png'
+    logged_path = tmp_path / 'miletos_logged_injectedlc.png'
     assert capsys.readouterr().out == f'Writing to {logged_path}...\n'
     with Image.open(logged_path) as image:
         assert image.format == 'PNG'
@@ -191,6 +193,130 @@ def test_wdcandidatedata_narrates_direct_file_operations():
     assert source.count('plt.savefig(output_path') == 4
 
 
+def test_candidate_map_preserves_right_ascension_in_degrees():
+    from readfits_parallel import key_ra6dec6_from_vals
+
+    path = ROOT / 'datavis_scripts' / 'wdcandidatedata.py'
+    print(f'Reading from {path}...')
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    function = next(node for node in ast.walk(tree)
+                    if isinstance(node, ast.FunctionDef) and node.name == 'ra_to_lon_deg')
+    namespace = {'np': np}
+    exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), 'exec'), namespace)
+    coordinates = np.array([0.0, 10.0, 23.0, 24.0, 25.0, 350.0])
+    before = coordinates.copy()
+    np.testing.assert_array_equal(namespace['ra_to_lon_deg'](coordinates),
+                                  [0.0, -10.0, -23.0, -24.0, -25.0, 10.0])
+    np.testing.assert_array_equal(namespace['ra_to_lon_deg']([10.0, 23.0]), [-10.0, -23.0])
+    catalog_key = key_ra6dec6_from_vals(10.0, -20.0)
+    right_ascension = float(catalog_key.split(',')[0])
+    np.testing.assert_array_equal(namespace['ra_to_lon_deg']([right_ascension]), [-10.0])
+    np.testing.assert_array_equal(coordinates, before)
+
+
+def test_candidate_histogram_combines_light_curve_categories(tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+    import runpy
+
+    catalog = tmp_path / 'gaiaedr3_wd_main.fits'
+    fits.PrimaryHDU().writeto(catalog)
+    progress = tmp_path / 'albus/albus/data_inputs/wd_progress.json'
+    progress.parent.mkdir(parents=True)
+    progress.write_text(json.dumps({
+        '10,-20': {'category': 'bright_lc', 'Tmag': 12.0},
+        '11,-21': {'category': 'faint_lc', 'Tmag': 17.0},
+        '12,-22': {'category': 'no_lc', 'Tmag': 15.0},
+    }))
+    before = catalog.read_bytes(), progress.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(plt, 'tight_layout', lambda: None)
+    captured = []
+
+    class StopAfterSecondPlot(Exception):
+        pass
+
+    def capture_plots(*args, **kwargs):
+        if not captured:
+            axis = plt.gca()
+            captured.append({label.get_text(): bar.get_height()
+                             for label, bar in zip(axis.get_xticklabels(), axis.patches)})
+        else:
+            captured.append([sum(bar.get_height() for bar in axis.patches)
+                             for axis in plt.gcf().axes])
+            raise StopAfterSecondPlot()
+
+    monkeypatch.setattr(plt, 'savefig', capture_plots)
+    try:
+        with plt.rc_context(), pytest.raises(StopAfterSecondPlot):
+            runpy.run_path(str(ROOT / 'datavis_scripts' / 'wdcandidatedata.py'), run_name='__main__')
+        assert captured == [{'lc_combined': 2, 'no_lc': 1}, [1, 2]]
+        assert (catalog.read_bytes(), progress.read_bytes()) == before
+    finally:
+        plt.close('all')
+
+
+@pytest.mark.parametrize('records, expected_categories', [
+    ({'10,-20': {'category': 'bright_lc', 'Tmag': 12.0}}, ['lc_combined']),
+    ({'10,-20': {'category': 'bright_lc', 'Tmag': 12.0},
+      '11,-21': {'category': 'faint_lc', 'Tmag': 17.0},
+      '12,-22': {'category': 'no_lc', 'Tmag': 15.0}}, ['lc_combined', 'no_lc']),
+    ({'12345': {'category': 'no_lc', 'Tmag': 15.0}}, []),
+])
+def test_candidate_plot_script_handles_category_counts(tmp_path, monkeypatch, records, expected_categories):
+    import matplotlib.pyplot as plt
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.text import Text
+    import runpy
+
+    catalog = tmp_path / 'gaiaedr3_wd_main.fits'
+    fits.PrimaryHDU().writeto(catalog)
+    progress = tmp_path / 'albus/albus/data_inputs/wd_progress.json'
+    progress.parent.mkdir(parents=True)
+    progress.write_text(json.dumps(records))
+    graphics = tmp_path / 'albus/albus/graphics'
+    graphics.mkdir(parents=True)
+    before = catalog.read_bytes(), progress.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(plt, 'show', lambda: None)
+    original_set_usetex = Text.set_usetex
+    monkeypatch.setattr(Text, 'set_usetex', lambda text, _: original_set_usetex(text, False))
+    original_savefig = plt.savefig
+    figures = []
+
+    def capture_figure(*args, **kwargs):
+        figure = plt.gcf()
+        FigureCanvasAgg(figure)
+        figure.canvas.draw()
+        figures.append((len(figure.axes), [axis.get_title() for axis in figure.axes],
+                        [len(axis.collections) for axis in figure.axes],
+                        [np.asarray(axis.collections[0].get_offsets()).copy()
+                         if axis.collections else None for axis in figure.axes],
+                        [text.get_text() for axis in figure.axes for text in axis.texts]))
+        return original_savefig(*args, **kwargs)
+
+    monkeypatch.setattr(plt, 'savefig', capture_figure)
+    try:
+        with plt.rc_context():
+            runpy.run_path(str(ROOT / 'datavis_scripts' / 'wdcandidatedata.py'), run_name='__main__')
+        assert len(figures) == 4
+        for axes_count, titles, collections, offsets, texts in figures[2:]:
+            assert axes_count == max(1, len(expected_categories))
+            assert all(category in title for category, title in zip(expected_categories, titles))
+            if expected_categories:
+                assert collections == [1] * len(expected_categories)
+            else:
+                assert collections == [0]
+                assert texts == ['No coordinate-keyed targets']
+        if expected_categories:
+            np.testing.assert_array_equal(figures[2][3][0][0], [10.0, -20.0])
+            np.testing.assert_array_equal(figures[3][3][0][0], [-10.0, -20.0])
+        assert len(list(graphics.glob('*.png'))) == 4
+        assert all(path.stat().st_size > 1000 for path in graphics.glob('*.png'))
+        assert (catalog.read_bytes(), progress.read_bytes()) == before
+    finally:
+        plt.close('all')
+
+
 @pytest.fixture
 def sampler(monkeypatch):
     monkeypatch.syspath_prepend(str(ROOT))
@@ -204,11 +330,55 @@ def sampler(monkeypatch):
 def selector_namespace():
     path = ROOT / 'preprocess.py'
     print(f'Reading from {path}...')
-    node = next(node for node in ast.parse(path.read_text()).body if isinstance(node, ast.FunctionDef) and node.name == 'find_light_curve')
+    tree = ast.parse(path.read_text())
+    imports = [node for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == 'miletos.simulation']
+    node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'find_light_curve')
     namespace = {'np': np}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), namespace)
+    exec(compile(ast.Module(body=imports + [node], type_ignores=[]), str(path), 'exec'), namespace)
     namespace['_select_light_curve'] = namespace.pop('find_light_curve')
     return namespace
+
+
+def test_native_target_selector_uses_shared_sphere_radius(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT))
+    module = importlib.import_module('preprocess')
+    shared = Mock(wraps=module.spherical_radius_from_mass_density)
+    solar_mass = Mock(wraps=module.albus_solar_mass_kg)
+    stellar_density = Mock(wraps=module.albus_stellar_density_kg_m3)
+    radius_error = Mock(wraps=module.spherical_radius_error_from_mass)
+    monkeypatch.setattr(module, 'spherical_radius_from_mass_density', shared)
+    monkeypatch.setattr(module, 'albus_solar_mass_kg', solar_mass)
+    monkeypatch.setattr(module, 'albus_stellar_density_kg_m3', stellar_density)
+    monkeypatch.setattr(module, 'spherical_radius_error_from_mass', radius_error)
+    targets = pd.DataFrame({'MassH': [0.6], 'E_MassH': [0.03], 'Target ID': [123]})
+    curve = object()
+    random_source = SimpleNamespace(randint=Mock(return_value=0))
+
+    result = module.find_light_curve(targets, rng=random_source, preprocess_func=Mock(return_value=curve))
+
+    mass = float(0.6 * 1.989e30)  # [kg]
+    radius = np.cbrt(mass / (1e9 * (4 / 3 * np.pi)))  # [m]
+    assert result[:5] == (123, curve, 0.6, mass, radius)
+    assert result[5] == radius * (1 / 3) * 0.03 / 0.6
+    shared.assert_called_once_with(mass, 1e9)
+    solar_mass.assert_called_once_with()
+    stellar_density.assert_called_once_with()
+    radius_error.assert_called_once_with(radius, mass_error=0.03, mass=0.6)
+
+
+def test_native_target_selector_preserves_verbose_solar_radius(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(ROOT))
+    monkeypatch.setenv('TDPY_VERBOSITY', '1')
+    module = importlib.import_module('preprocess')
+    solar_radius = Mock(wraps=module.solar_radius_m)
+    monkeypatch.setattr(module, 'solar_radius_m', solar_radius)
+    targets = pd.DataFrame({'MassH': [0.6], 'E_MassH': [0.03], 'Target ID': [123]})
+    random_source = SimpleNamespace(randint=Mock(return_value=0))
+
+    result = module.find_light_curve(targets, rng=random_source, preprocess_func=Mock(return_value=object()), verbose=True)
+
+    assert capsys.readouterr().out == f"Trying TIC ID 123 with mass 0.600 M_sun, radius {result[4]/6.957e8:.3f} R_sun\n"
+    solar_radius.assert_called_once_with()
 
 
 @pytest.mark.parametrize(('lower', 'upper', 'alpha', 'quantile', 'expected'), [
@@ -780,6 +950,72 @@ def progress_files(monkeypatch):
     return importlib.import_module('progress_io')
 
 
+@pytest.mark.parametrize(('ra', 'dec'), [
+    (1.23456789, -20.98765432), (' 1.0 ', '-0.0'),
+    (np.float32(0.125), np.float64(-0.25)), (float('inf'), float('nan')),
+])
+def test_coordinate_key_preserves_float_conversion_and_formatting(progress_files, ra, dec):
+    from catalog_values import coordinate_key
+
+    assert progress_files.coordinate_key is coordinate_key
+    assert coordinate_key(ra, dec) == f'{float(ra):.6f},{float(dec):.6f}'
+    assert isinstance(coordinate_key(ra, dec), str)
+
+
+def test_shared_strip_keys_preserves_nonstring_keys_and_collisions(progress_files):
+    original = {' ra ': 1, 'ra': 2, None: ['extra'], 4: 'number', ' dec ': -3}
+    before = original.copy()
+    actual = progress_files.strip_keys(d=original)
+    assert actual == {'ra': 2, None: ['extra'], 4: 'number', 'dec': -3}
+    assert actual[None] is original[None]
+    assert original == before
+    assert actual is not original
+
+
+def test_csv_reader_and_synchronizer_reuse_header_normalizer(progress_files, synchronizer, tmp_path, monkeypatch):
+    assert synchronizer.strip_keys is progress_files.strip_keys
+    shared = Mock(wraps=progress_files.strip_keys)
+    monkeypatch.setattr(progress_files, 'strip_keys', shared)
+    monkeypatch.setattr(synchronizer, 'strip_keys', shared)
+    filename = tmp_path / 'catalog.csv'
+    print(f'Writing to {filename}...')
+    with filename.open('w', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow([' ra_deg ', ' dec_deg ', ' tic_id ', ' Tmag '])
+        writer.writerow([10, -20, 123, 12.3])
+    coordinates, targets = progress_files.read_catalog_csv_keys(filename)
+    progress = {}
+    counts = synchronizer.process_csv(filename, 'bright_lc', progress)
+    assert coordinates == {'10.000000,-20.000000'} and targets == {'123'}
+    assert counts == (1, 0, 0, 0, 0)
+    assert progress['10.000000,-20.000000']['tic_id'] == '123'
+    assert shared.call_count == 2
+
+
+def test_catalog_key_entrypoints_reuse_shared_formatter(progress_files):
+    import readfits_parallel
+    import sync_csv_to_progress
+    from catalog_values import coordinate_key
+
+    assert readfits_parallel.key_ra6dec6_from_vals is coordinate_key
+    assert sync_csv_to_progress.make_key_ra6dec6 is coordinate_key
+    assert readfits_parallel.key_ra6dec6_from_row({'ra': 10., 'dec': -20.}) == '10.000000,-20.000000'
+    for script, count in [('readfits.py', 2), ('test.py', 1)]:
+        source = ROOT / script
+        print(f'Reading from {source}...')
+        tree = ast.parse(source.read_text(), filename=str(source))
+        assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                       and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                       and node.value.func.id == 'coordinate_key']
+        assert len(assignments) == count
+        shared = Mock(wraps=coordinate_key)
+        namespace = {'ra': 10., 'dec': -20., 'coordinate_key': shared}
+        for assignment in assignments:
+            exec(compile(ast.Module(body=[assignment], type_ignores=[]), str(source), 'exec'), namespace)
+            assert namespace['key'] == '10.000000,-20.000000'
+        assert shared.call_count == count
+
+
 @pytest.mark.parametrize('content', ['[1,2]', 'null', '{"target":null}', '{invalid'])
 def test_invalid_progress_is_preserved_before_default_recovery(progress_files, tmp_path, content):
     filename = tmp_path / 'progress.json'
@@ -794,6 +1030,16 @@ def test_invalid_progress_is_preserved_before_default_recovery(progress_files, t
     print(f'Reading from {backups[0]}...')
     assert backups[0].read_text() == content
     assert not filename.exists()
+
+
+def test_shared_progress_record_keeps_keyword_interface(progress_files, tmp_path, monkeypatch):
+    filename = tmp_path / 'progress.json'
+    progress = {'target': {'status': 'done'}}
+    shared = Mock(wraps=progress_files.save_progress_json)
+    monkeypatch.setattr(progress_files, 'save_progress_json', shared)
+    assert progress_files.save_progress_record(path=filename, obj=progress) is None
+    shared.assert_called_once_with(filename, progress)
+    assert progress_files.load_progress_json(filename) == progress
 
 
 def test_progress_file_round_trip_preserves_records_permissions_and_narration(progress_files, tmp_path, capsys):
@@ -893,6 +1139,8 @@ def test_repeated_invalid_progress_never_overwrites_earlier_preserved_files(prog
 
 @pytest.mark.parametrize('script', ['readfits_parallel.py', 'sync_csv_to_progress.py'])
 def test_progress_io_wrappers_preserve_signatures_and_real_file_round_trips(progress_files, tmp_path, script):
+    import inspect
+
     path = ROOT / script
     print(f'Reading from {path}...')
     tree = ast.parse(path.read_text())
@@ -900,6 +1148,8 @@ def test_progress_io_wrappers_preserve_signatures_and_real_file_round_trips(prog
     nodes = [node for node in tree.body if (isinstance(node, ast.ImportFrom) and node.module == 'progress_io') or (isinstance(node, ast.FunctionDef) and node.name in {load_name, save_name})]
     namespace = {}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), namespace)
+    assert namespace[save_name] is progress_files.save_progress_record
+    assert list(inspect.signature(namespace[save_name]).parameters) == ['path', 'obj']
     filename = tmp_path / 'progress.json'
     if script == 'readfits_parallel.py':
         assert namespace[load_name](filename, None) is None
@@ -907,7 +1157,7 @@ def test_progress_io_wrappers_preserve_signatures_and_real_file_round_trips(prog
         assert namespace[load_name](filename) == {}
     expected = {'target': {'tic_id': '123', 'status': 'done'}}
 
-    namespace[save_name](filename, expected)
+    namespace[save_name](path=filename, obj=expected)
 
     actual = namespace[load_name](filename, {}) if script == 'readfits_parallel.py' else namespace[load_name](filename)
     assert actual == expected
@@ -1380,7 +1630,7 @@ def test_actual_bls_candidate_selection_is_independent_of_plot_mode(bls_helpers,
     assert duration == periodogram.duration[20]
     assert show.call_count == int(mode == 'show')
     if mode == 'save':
-        files = list(tmp_path.glob('synthetic_blsplot*.png'))
+        files = list(tmp_path.glob('miletos_synthetic_blsplot*.png'))
         assert len(files) == 1
         filename = files[0]
         print(f'Reading from {filename}...')
@@ -1421,7 +1671,7 @@ def test_actual_bls_keeps_distinct_strongest_detrended_peak(bls_helpers, monkeyp
     assert duration == periodogram.duration[raw_index]
     assert show.call_count == int(mode == 'show')
     if mode == 'save':
-        files = list(tmp_path.glob('distinct_blsplot*.png'))
+        files = list(tmp_path.glob('miletos_distinct_blsplot*.png'))
         assert len(files) == 1
         filename = files[0]
         print(f'Reading from {filename}...')
@@ -1491,7 +1741,7 @@ def test_actual_bls_plot_skips_empty_summary_bins_without_changing_results(bls_h
     expected_centers = [np.median(periods.value[mask]) for mask in occupied if mask.any()]
     np.testing.assert_array_equal(captured['centers'], expected_centers)
     assert np.isfinite(captured['medians']).all()
-    files = list(tmp_path.glob('sparse_blsplot*.png'))
+    files = list(tmp_path.glob('miletos_sparse_blsplot*.png'))
     assert len(files) == 1
     filename = files[0]
     print(f'Reading from {filename}...')
@@ -1542,7 +1792,7 @@ def test_actual_folded_curve_honors_plotting_and_preserves_return_contract(bls_h
         assert result is None
     assert show.call_count == int(mode == 'show')
     if mode == 'save':
-        files = list(tmp_path.glob('synthetic_2.0_foldedlc*.png'))
+        files = list(tmp_path.glob('miletos_synthetic_2.0_foldedlc*.png'))
         assert len(files) == 1
         filename = files[0]
         print(f'Reading from {filename}...')

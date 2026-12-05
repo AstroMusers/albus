@@ -7,7 +7,7 @@ from matplotlib import pyplot as plt
 from paths import get_repository_path
 from tdpy.verbosity import print
 from preprocess import preprocess
-from injections import inject_transit
+from injections import albus_gravitational_constant, inject_transit
 from injection_sampling import sample_power_law
 from BLSFit import BLSfit, BLSResults, FoldedLC
 from BLStests import test_depth, test_v_shape, test_snr, test_out_of_transit_variability
@@ -21,7 +21,7 @@ inj_output_file = 'data_outputs/injected_transits_output6.csv'
 noninj_output_file = 'data_outputs/noninjected_transits_output6.csv'
 
 
-G = 6.67e-11
+G = albus_gravitational_constant()  # [m^3 kg^-1 s^-2]
 
 def find_light_curve():
     print('kill me')
